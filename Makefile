@@ -1,0 +1,12 @@
+THEOS_PACKAGE_SCHEME = roothide
+ARCHS = arm64 arm64e
+TARGET := iphone:clang:latest:15.0
+
+include $(THEOS)/makefiles/common.mk
+
+TWEAK_NAME = 00H120Bypass
+00H120Bypass_FILES = Tweak.c
+00H120Bypass_FRAMEWORKS = Security
+00H120Bypass_LDFLAGS = -lobjc
+
+include $(THEOS_MAKE_PATH)/tweak.mk

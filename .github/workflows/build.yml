@@ -1,0 +1,49 @@
+name: Build 00H120Bypass (RootHide)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      THEOS: /tmp/theos
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: brew install ldid dpkg
+
+      - name: Setup RootHide Theos
+        run: git clone --recursive --depth 1 https://github.com/roothide/theos.git "$THEOS"
+
+      - name: Build RootHide .deb
+        run: make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
+
+      - name: Verify new-ABI arm64e (0x80000002)
+        run: |
+          DYLIB_PATH=$(find .theos/_ -name '00H120Bypass.dylib' | head -n 1)
+          python3 - "$DYLIB_PATH" << 'PYEOF'
+          import struct, sys
+          d = open(sys.argv[1], 'rb').read()
+          m = struct.unpack_from('>I', d, 0)[0]
+          subtypes = []
+          if m == 0xcafebabe:
+              n = struct.unpack_from('>I', d, 4)[0]
+              for i in range(n):
+                  _, cst, _, _, _ = struct.unpack_from('>5I', d, 8 + i * 20)
+                  subtypes.append(hex(cst))
+          else:
+              _, _, cst = struct.unpack_from('<3I', d, 0)
+              subtypes.append(hex(cst))
+          print("Built slices:", subtypes)
+          assert "0x80000002" in subtypes, f"Missing new-ABI arm64e (0x80000002): {subtypes}"
+          PYEOF
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 00H120Bypass-roothide-deb
+          path: packages/*.deb

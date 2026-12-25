@@ -5,7 +5,6 @@
 #include <stdarg.h>
 #include <string.h>
 #include <dlfcn.h>
-#include <mach-o/dyld.h>
 #include <objc/runtime.h>
 #include <substrate.h>
 
@@ -18,6 +17,9 @@
 typedef void (*set_bool_fn)(id, SEL, BOOL);
 typedef id (*specifiers_fn)(id, SEL);
 typedef void (*view_will_appear_fn)(id, SEL, BOOL);
+typedef BOOL (*bundle_load_fn)(id, SEL);
+typedef BOOL (*bundle_load_err_fn)(id, SEL, id *);
+typedef Class (*bundle_principal_fn)(id, SEL);
 
 extern unsigned char SecKeyVerifySignature(void *key, const void *algorithm, const void *signedData, const void *signature, void **error);
 extern void dispatch_source_set_timer(void *source, uint64_t start, uint64_t interval, uint64_t leeway);
@@ -28,8 +30,8 @@ static int is_preferences_proc(void) {
 }
 
 static void h120_log(const char *fmt, ...) {
-    FILE *fp = NULL;
-    if (is_preferences_proc()) {
+    FILE *fp = fopen("/var/mobile/Documents/h120_debug.log", "a");
+    if (!fp) {
         const char *tmpdir = getenv("TMPDIR");
         if (tmpdir && tmpdir[0] != '\0') {
             char path[512];
@@ -38,7 +40,6 @@ static void h120_log(const char *fmt, ...) {
         }
     }
     if (!fp) fp = fopen("/tmp/h120_debug.log", "a");
-    if (!fp) fp = fopen("/var/mobile/Library/Caches/h120_debug.log", "a");
     if (!fp) return;
     va_list ap;
     va_start(ap, fmt);
@@ -211,14 +212,15 @@ static void hook_act_setFail(id self, SEL _cmd, BOOL v) {
     force_ivars(self);
 }
 
-static void hook_one_class(const char *cls_name,
-                           set_bool_fn h_setAct, set_bool_fn *o_setAct,
-                           set_bool_fn h_setFail, set_bool_fn *o_setFail,
-                           specifiers_fn h_spec, specifiers_fn *o_spec,
-                           view_will_appear_fn h_vwa, view_will_appear_fn *o_vwa) {
+static int hook_one_class(const char *cls_name,
+                          set_bool_fn h_setAct, set_bool_fn *o_setAct,
+                          set_bool_fn h_setFail, set_bool_fn *o_setFail,
+                          specifiers_fn h_spec, specifiers_fn *o_spec,
+                          view_will_appear_fn h_vwa, view_will_appear_fn *o_vwa) {
     Class cls = objc_getClass(cls_name);
-    if (!cls) return;
+    if (!cls) return 0;
 
+    int count = 0;
     SEL s_act = sel_registerName("activated");
     SEL s_setAct = sel_registerName("setActivated:");
     SEL s_fail = sel_registerName("revalidationFailed");
@@ -226,49 +228,89 @@ static void hook_one_class(const char *cls_name,
     SEL s_spec = sel_registerName("specifiers");
     SEL s_vwa = sel_registerName("viewWillAppear:");
 
-    if (has_own_method(cls, s_act))
+    if (has_own_method(cls, s_act)) {
         MSHookMessageEx(cls, s_act, (IMP)hook_ret_yes, NULL);
-    if (h_setAct && has_own_method(cls, s_setAct))
+        count++;
+    }
+    if (h_setAct && has_own_method(cls, s_setAct)) {
         MSHookMessageEx(cls, s_setAct, (IMP)h_setAct, (IMP *)o_setAct);
-    if (has_own_method(cls, s_fail))
+        count++;
+    }
+    if (has_own_method(cls, s_fail)) {
         MSHookMessageEx(cls, s_fail, (IMP)hook_ret_no, NULL);
-    if (h_setFail && has_own_method(cls, s_setFail))
+        count++;
+    }
+    if (h_setFail && has_own_method(cls, s_setFail)) {
         MSHookMessageEx(cls, s_setFail, (IMP)h_setFail, (IMP *)o_setFail);
-    if (h_spec && has_own_method(cls, s_spec))
+        count++;
+    }
+    if (h_spec && has_own_method(cls, s_spec)) {
         MSHookMessageEx(cls, s_spec, (IMP)h_spec, (IMP *)o_spec);
-    if (h_vwa && has_own_method(cls, s_vwa))
+        count++;
+    }
+    if (h_vwa && has_own_method(cls, s_vwa)) {
         MSHookMessageEx(cls, s_vwa, (IMP)h_vwa, (IMP *)o_vwa);
+        count++;
+    }
+    return count;
 }
 
 static int g_prefs_hooked = 0;
 
-static void on_image_loaded(const struct mach_header *mh, intptr_t vmaddr_slide) {
+static void try_hook_prefs(const char *trigger) {
     if (g_prefs_hooked || !is_preferences_proc()) return;
-    Dl_info info;
-    if (dladdr(mh, &info) && info.dli_fname && strstr(info.dli_fname, "hello120hz.bundle")) {
-        g_prefs_hooked = 1;
-        h120_log("[image] loaded: %s\n", info.dli_fname);
-
-        dump_class_info("hello120hzPreRootListController");
-        dump_class_info("H120SettingsListController");
-        dump_class_info("H120ActivationController");
-        dump_class_info("Mode3Controller");
-
-        hook_one_class("hello120hzPreRootListController",
-                       hook_root_setAct, &orig_root_setAct,
-                       hook_root_setFail, &orig_root_setFail,
-                       hook_root_spec, &orig_root_spec,
-                       hook_root_vwa, &orig_root_vwa);
-        hook_one_class("H120SettingsListController",
-                       hook_set_setAct, &orig_set_setAct,
-                       hook_set_setFail, &orig_set_setFail,
-                       hook_set_spec, &orig_set_spec,
-                       hook_set_vwa, &orig_set_vwa);
-        hook_one_class("H120ActivationController",
-                       hook_act_setAct, &orig_act_setAct,
-                       hook_act_setFail, &orig_act_setFail,
-                       NULL, NULL, NULL, NULL);
+    if (!objc_getClass("hello120hzPreRootListController") &&
+        !objc_getClass("H120SettingsListController")) {
+        return;
     }
+
+    g_prefs_hooked = 1;
+    h120_log("[hook] hello120hz classes ready via %s\n", trigger);
+
+    dump_class_info("hello120hzPreRootListController");
+    dump_class_info("H120SettingsListController");
+    dump_class_info("H120ActivationController");
+    dump_class_info("Mode3Controller");
+    dump_class_info("H120MorePluginsController");
+
+    int total = 0;
+    total += hook_one_class("hello120hzPreRootListController",
+                            hook_root_setAct, &orig_root_setAct,
+                            hook_root_setFail, &orig_root_setFail,
+                            hook_root_spec, &orig_root_spec,
+                            hook_root_vwa, &orig_root_vwa);
+    total += hook_one_class("H120SettingsListController",
+                            hook_set_setAct, &orig_set_setAct,
+                            hook_set_setFail, &orig_set_setFail,
+                            hook_set_spec, &orig_set_spec,
+                            hook_set_vwa, &orig_set_vwa);
+    total += hook_one_class("H120ActivationController",
+                            hook_act_setAct, &orig_act_setAct,
+                            hook_act_setFail, &orig_act_setFail,
+                            NULL, NULL, NULL, NULL);
+    h120_log("[hook] installed %d method hooks\n", total);
+}
+
+static bundle_load_fn orig_bundle_load = NULL;
+static bundle_load_err_fn orig_bundle_loadErr = NULL;
+static bundle_principal_fn orig_bundle_principal = NULL;
+
+static BOOL hook_bundle_load(id self, SEL _cmd) {
+    BOOL ok = orig_bundle_load ? orig_bundle_load(self, _cmd) : 0;
+    if (ok && !g_prefs_hooked) try_hook_prefs("NSBundle.load");
+    return ok;
+}
+
+static BOOL hook_bundle_loadErr(id self, SEL _cmd, id *err) {
+    BOOL ok = orig_bundle_loadErr ? orig_bundle_loadErr(self, _cmd, err) : 0;
+    if (ok && !g_prefs_hooked) try_hook_prefs("NSBundle.loadAndReturnError:");
+    return ok;
+}
+
+static Class hook_bundle_principal(id self, SEL _cmd) {
+    Class cls = orig_bundle_principal ? orig_bundle_principal(self, _cmd) : NULL;
+    if (!g_prefs_hooked) try_hook_prefs("NSBundle.principalClass");
+    return cls;
 }
 
 __attribute__((constructor))
@@ -277,10 +319,18 @@ static void h120_bypass_init(void) {
     if (pname && (strcmp(pname, "Preferences") == 0 ||
                   strcmp(pname, "SpringBoard") == 0 ||
                   strcmp(pname, "backboardd") == 0)) {
-        h120_log("[init] 00H120Bypass v1.0.4 loaded in %s (TMPDIR=%s)\n",
-                 pname, getenv("TMPDIR") ? getenv("TMPDIR") : "null");
+        h120_log("[init] 00H120Bypass v1.0.5 loaded in %s\n", pname);
     }
+
     MSHookFunction((void *)SecKeyVerifySignature, (void *)hook_SecKeyVerifySignature, (void **)&orig_SecKeyVerifySignature);
     MSHookFunction((void *)dispatch_source_set_timer, (void *)hook_dispatch_source_set_timer, (void **)&orig_dispatch_source_set_timer);
-    _dyld_register_func_for_add_image(on_image_loaded);
+
+    if (is_preferences_proc()) {
+        Class nsBundle = objc_getClass("NSBundle");
+        if (nsBundle) {
+            MSHookMessageEx(nsBundle, sel_registerName("load"), (IMP)hook_bundle_load, (IMP *)&orig_bundle_load);
+            MSHookMessageEx(nsBundle, sel_registerName("loadAndReturnError:"), (IMP)hook_bundle_loadErr, (IMP *)&orig_bundle_loadErr);
+            MSHookMessageEx(nsBundle, sel_registerName("principalClass"), (IMP)hook_bundle_principal, (IMP *)&orig_bundle_principal);
+        }
+    }
 }

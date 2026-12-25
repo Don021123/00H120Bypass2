@@ -1,6 +1,6 @@
 Package: com.custom.00h120bypass
 Name: 00H120Bypass
-Version: 1.0.10
+Version: 1.0.11
 Architecture: iphoneos-arm64e
 Description: Runtime bypass companion for Hello 120Hz
 Maintainer: custom

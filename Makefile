@@ -10,3 +10,6 @@ TWEAK_NAME = 00H120Bypass
 00H120Bypass_LDFLAGS = -lobjc
 
 include $(THEOS_MAKE_PATH)/tweak.mk
+
+before-package::
+	@find $(THEOS_STAGING_DIR) -name "00H120Bypass.plist" -exec plutil -convert xml1 {} \;

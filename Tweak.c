@@ -22,16 +22,23 @@ typedef void (*view_will_appear_fn)(id, SEL, BOOL);
 extern unsigned char SecKeyVerifySignature(void *key, const void *algorithm, const void *signedData, const void *signature, void **error);
 extern void dispatch_source_set_timer(void *source, uint64_t start, uint64_t interval, uint64_t leeway);
 
+static int is_preferences_proc(void) {
+    const char *p = getprogname();
+    return (p && strcmp(p, "Preferences") == 0);
+}
+
 static void h120_log(const char *fmt, ...) {
     FILE *fp = NULL;
-    const char *tmpdir = getenv("TMPDIR");
-    if (tmpdir && tmpdir[0] != '\0') {
-        char path[512];
-        snprintf(path, sizeof(path), "%s/h120_debug.log", tmpdir);
-        fp = fopen(path, "a");
+    if (is_preferences_proc()) {
+        const char *tmpdir = getenv("TMPDIR");
+        if (tmpdir && tmpdir[0] != '\0') {
+            char path[512];
+            snprintf(path, sizeof(path), "%s/h120_debug.log", tmpdir);
+            fp = fopen(path, "a");
+        }
     }
-    if (!fp) fp = fopen("/var/mobile/Library/Caches/h120_debug.log", "a");
     if (!fp) fp = fopen("/tmp/h120_debug.log", "a");
+    if (!fp) fp = fopen("/var/mobile/Library/Caches/h120_debug.log", "a");
     if (!fp) return;
     va_list ap;
     va_start(ap, fmt);
@@ -39,11 +46,6 @@ static void h120_log(const char *fmt, ...) {
     va_end(ap);
     fflush(fp);
     fclose(fp);
-}
-
-static int is_preferences_proc(void) {
-    const char *p = getprogname();
-    return (p && strcmp(p, "Preferences") == 0);
 }
 
 static int has_own_method(Class cls, SEL sel) {
@@ -120,7 +122,6 @@ static void dump_class_info(const char *name) {
     }
 }
 
-// 1. 按调用来源精准放行 hello120hz / 0hello120hz 的 ECDSA 验签
 static unsigned char (*orig_SecKeyVerifySignature)(void *key, const void *algorithm, const void *signedData, const void *signature, void **error);
 static unsigned char hook_SecKeyVerifySignature(void *key, const void *algorithm, const void *signedData, const void *signature, void **error) {
     void *ret = __builtin_return_address(0);
@@ -138,9 +139,8 @@ static unsigned char hook_SecKeyVerifySignature(void *key, const void *algorithm
     return orig_SecKeyVerifySignature(key, algorithm, signedData, signature, error);
 }
 
-// 2. 拦截 3 分钟后台自检定时器
-static void (*orig_dispatch_source_set_timer)(void * source, uint64_t start, uint64_t interval, uint64_t leeway);
-static void hook_dispatch_source_set_timer(void * source, uint64_t start, uint64_t interval, uint64_t leeway) {
+static void (*orig_dispatch_source_set_timer)(void *source, uint64_t start, uint64_t interval, uint64_t leeway);
+static void hook_dispatch_source_set_timer(void *source, uint64_t start, uint64_t interval, uint64_t leeway) {
     if (interval == 180000000000ULL && leeway == 250000000ULL) {
         orig_dispatch_source_set_timer(source, H120_DISPATCH_TIME_FOREVER, H120_DISPATCH_TIME_FOREVER, leeway);
         return;
@@ -148,7 +148,6 @@ static void hook_dispatch_source_set_timer(void * source, uint64_t start, uint64
     orig_dispatch_source_set_timer(source, start, interval, leeway);
 }
 
-// 3. 独立槽位 Hook 设置包类，避免父子类继承链递归
 static BOOL hook_ret_yes(id self, SEL _cmd) { return 1; }
 static BOOL hook_ret_no(id self, SEL _cmd) { return 0; }
 
@@ -274,8 +273,12 @@ static void on_image_loaded(const struct mach_header *mh, intptr_t vmaddr_slide)
 
 __attribute__((constructor))
 static void h120_bypass_init(void) {
-    if (is_preferences_proc()) {
-        h120_log("[init] 00H120Bypass v1.0.4 loaded in Preferences\n");
+    const char *pname = getprogname();
+    if (pname && (strcmp(pname, "Preferences") == 0 ||
+                  strcmp(pname, "SpringBoard") == 0 ||
+                  strcmp(pname, "backboardd") == 0)) {
+        h120_log("[init] 00H120Bypass v1.0.4 loaded in %s (TMPDIR=%s)\n",
+                 pname, getenv("TMPDIR") ? getenv("TMPDIR") : "null");
     }
     MSHookFunction((void *)SecKeyVerifySignature, (void *)hook_SecKeyVerifySignature, (void **)&orig_SecKeyVerifySignature);
     MSHookFunction((void *)dispatch_source_set_timer, (void *)hook_dispatch_source_set_timer, (void **)&orig_dispatch_source_set_timer);

@@ -23,7 +23,14 @@ extern unsigned char SecKeyVerifySignature(void *key, const void *algorithm, con
 extern void dispatch_source_set_timer(void *source, uint64_t start, uint64_t interval, uint64_t leeway);
 
 static void h120_log(const char *fmt, ...) {
-    FILE *fp = fopen("/var/mobile/Library/Preferences/h120_debug.log", "a");
+    FILE *fp = NULL;
+    const char *tmpdir = getenv("TMPDIR");
+    if (tmpdir && tmpdir[0] != '\0') {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/h120_debug.log", tmpdir);
+        fp = fopen(path, "a");
+    }
+    if (!fp) fp = fopen("/var/mobile/Library/Caches/h120_debug.log", "a");
     if (!fp) fp = fopen("/tmp/h120_debug.log", "a");
     if (!fp) return;
     va_list ap;
@@ -268,7 +275,7 @@ static void on_image_loaded(const struct mach_header *mh, intptr_t vmaddr_slide)
 __attribute__((constructor))
 static void h120_bypass_init(void) {
     if (is_preferences_proc()) {
-        h120_log("[init] 00H120Bypass v1.0.3 loaded in Preferences\n");
+        h120_log("[init] 00H120Bypass v1.0.4 loaded in Preferences\n");
     }
     MSHookFunction((void *)SecKeyVerifySignature, (void *)hook_SecKeyVerifySignature, (void **)&orig_SecKeyVerifySignature);
     MSHookFunction((void *)dispatch_source_set_timer, (void *)hook_dispatch_source_set_timer, (void **)&orig_dispatch_source_set_timer);

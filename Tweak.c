@@ -5,8 +5,8 @@
 #include <stdarg.h>
 #include <string.h>
 #include <dlfcn.h>
+#include <mach-o/dyld.h>
 #include <objc/runtime.h>
-#include <objc/message.h>
 #include <substrate.h>
 
 #if defined(__arm64e__) && __has_include(<ptrauth.h>)
@@ -16,8 +16,6 @@
 #define H120_DISPATCH_TIME_FOREVER (~0ULL)
 
 typedef void (*set_bool_fn)(id, SEL, BOOL);
-typedef BOOL (*ret_bool_fn)(id, SEL);
-typedef id (*ret_id_obj_fn)(id, SEL, id);
 typedef id (*cdu_fn)(id, SEL, BOOL, BOOL);
 typedef BOOL (*bundle_load_fn)(id, SEL);
 typedef BOOL (*bundle_load_err_fn)(id, SEL, id *);
@@ -26,64 +24,54 @@ typedef Class (*bundle_principal_fn)(id, SEL);
 extern unsigned char SecKeyVerifySignature(void *key, const void *algorithm, const void *signedData, const void *signature, void **error);
 extern void dispatch_source_set_timer(void *source, uint64_t start, uint64_t interval, uint64_t leeway);
 
-static __thread int g_in_trace = 0;
-static __thread int g_in_ywbyww = 0;
-static int g_tqfmms_dumped = 0;
+typedef struct {
+    uintptr_t tbl_va;
+    uintptr_t t0_va;
+    uintptr_t t1_va;
+} h120_gate_t;
 
-static void *g_tracked_dicts[16];
-static int g_tracked_idx = 0;
+// 0hello120hz.dylib 全库 18 处授权门控跳转表（__DATA,__data，addrDiv=0，[0]=未授权，[1]=已授权）
+static const h120_gate_t k_gates[] = {
+    { 0x259b00, 0x029fb0, 0x029f10 }, // 0x28688 main init -> install hooks
+    { 0x262e90, 0x08f3e8, 0x08f14c }, // 0x8c9c4 MSHookMessageEx installer
+    { 0x262fb0, 0x093e6c, 0x093b44 }, // 0x8f7a0 MSHookFunction/notify installer
+    { 0x263080, 0x09477c, 0x094704 }, // 0x93ef0 helper gate
+    { 0x2630c0, 0x097eb8, 0x097ed8 }, // 0x947a8 dlopen/MSHookFunction installer
+    { 0x269640, 0x0c3500, 0x0c3504 }, // 0xc3388 FPS hook 1
+    { 0x269660, 0x0c36f4, 0x0c36f8 }, // 0xc3580 FPS hook 2
+    { 0x269680, 0x0c38f4, 0x0c38f8 }, // 0xc3770 FPS hook 3
+    { 0x2696a0, 0x0c3aec, 0x0c3af0 }, // 0xc3978 FPS hook 4
+    { 0x2696c0, 0x0c3cc0, 0x0c3cec }, // 0xc3b68 FPS hook 5
+    { 0x2696e0, 0x0c3e90, 0x0c3e94 }, // 0xc3d18 FPS hook 6
+    { 0x269700, 0x0c407c, 0x0c4080 }, // 0xc3f08 FPS hook 7
+    { 0x269720, 0x0c4254, 0x0c4280 }, // 0xc40fc FPS hook 8
+    { 0x271ed0, 0x1007a0, 0x100758 }, // 0x100418 gate 1
+    { 0x271ef0, 0x100864, 0x100818 }, // 0x100418 gate 2
+    { 0x271f20, 0x1010dc, 0x100dfc }, // 0x1008ec gate
+    { 0x271fa0, 0x101450, 0x101484 }, // 0x1011d8 gate
+    { 0x271fe0, 0x10181c, 0x101838 }, // 0x1015d0 gate
+};
 
-static void track_dict(id d) {
-    if (!d) return;
-    g_tracked_dicts[g_tracked_idx & 15] = (void *)d;
-    g_tracked_idx++;
-}
-
-static int is_tracked_dict(id d) {
-    if (!d) return 0;
-    for (int i = 0; i < 16; i++) {
-        if (g_tracked_dicts[i] == (void *)d) return 1;
-    }
-    return 0;
-}
+static int g_engine_patched = 0;
+static int g_prefs_hooked = 0;
 
 static int is_preferences_proc(void) {
     const char *p = getprogname();
     return (p && strcmp(p, "Preferences") == 0);
 }
 
-static const char *hello120_caller_name(void *ret) {
-#if defined(__arm64e__) && __has_include(<ptrauth.h>)
-    ret = ptrauth_strip(ret, ptrauth_key_return_address);
-#endif
-    Dl_info info;
-    if (dladdr(ret, &info) && info.dli_fname && strstr(info.dli_fname, "hello120hz")) {
-        const char *slash = strrchr(info.dli_fname, '/');
-        return slash ? slash + 1 : info.dli_fname;
-    }
-    return NULL;
-}
-
-static const char *nsstr_cstr(id s) {
-    if (!s) return "(nil)";
-    SEL sel = sel_registerName("UTF8String");
-    if (!((BOOL (*)(id, SEL, SEL))objc_msgSend)(s, sel_registerName("respondsToSelector:"), sel)) {
-        return "(obj)";
-    }
-    const char *c = ((const char *(*)(id, SEL))objc_msgSend)(s, sel);
-    return c ? c : "(null)";
+static int is_log_proc(void) {
+    const char *p = getprogname();
+    if (!p) return 0;
+    return (strcmp(p, "SpringBoard") == 0 ||
+            strcmp(p, "Preferences") == 0 ||
+            strcmp(p, "backboardd") == 0 ||
+            strcmp(p, "replayd") == 0);
 }
 
 static void h120_log(const char *fmt, ...) {
+    if (!is_log_proc()) return;
     FILE *fp = fopen("/var/mobile/Documents/h120_debug.log", "a");
-    if (!fp) {
-        const char *tmpdir = getenv("TMPDIR");
-        if (tmpdir && tmpdir[0] != '\0') {
-            char path[512];
-            snprintf(path, sizeof(path), "%s/h120_debug.log", tmpdir);
-            fp = fopen(path, "a");
-        }
-    }
     if (!fp) fp = fopen("/tmp/h120_debug.log", "a");
     if (!fp) return;
     va_list ap;
@@ -92,6 +80,22 @@ static void h120_log(const char *fmt, ...) {
     va_end(ap);
     fflush(fp);
     fclose(fp);
+}
+
+static uintptr_t strip_code_ptr(uintptr_t ptr) {
+#if defined(__arm64e__) && __has_include(<ptrauth.h>)
+    return (uintptr_t)ptrauth_strip((void *)ptr, ptrauth_key_function_pointer);
+#else
+    return ptr;
+#endif
+}
+
+static int is_hello120_caller(void *ret) {
+#if defined(__arm64e__) && __has_include(<ptrauth.h>)
+    ret = ptrauth_strip(ret, ptrauth_key_return_address);
+#endif
+    Dl_info info;
+    return (dladdr(ret, &info) && info.dli_fname && strstr(info.dli_fname, "hello120hz") != NULL);
 }
 
 static int has_own_method(Class cls, SEL sel) {
@@ -110,76 +114,45 @@ static int has_own_method(Class cls, SEL sel) {
     return found;
 }
 
-static void dump_class_info(const char *name) {
-    Class cls = objc_getClass(name);
-    if (!cls) {
-        h120_log("[dump] class %s = NULL (proc=%s)\n", name, getprogname() ? getprogname() : "?");
-        return;
-    }
-    Class super_cls = class_getSuperclass(cls);
-    h120_log("=== Class %s : %s (proc=%s) ===\n",
-             name, super_cls ? class_getName(super_cls) : "(none)",
-             getprogname() ? getprogname() : "?");
+// 1. 0hello120hz.dylib 映射完成、构造函数运行前，覆写 __DATA,__data 门控跳转表
+static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) {
+    if (g_engine_patched || !mh) return;
+    Dl_info info;
+    if (!dladdr(mh, &info) || !info.dli_fname) return;
+    if (!strstr(info.dli_fname, "0hello120hz.dylib")) return;
 
-    unsigned int icount = 0;
-    Ivar *ivars = class_copyIvarList(cls, &icount);
-    if (ivars) {
-        for (unsigned int i = 0; i < icount; i++) {
-            h120_log("  ivar %s (%s) @ +%td\n",
-                     ivar_getName(ivars[i]),
-                     ivar_getTypeEncoding(ivars[i]),
-                     ivar_getOffset(ivars[i]));
-        }
-        free(ivars);
-    }
+    g_engine_patched = 1;
+    uintptr_t slide = (uintptr_t)vmaddr_slide;
+    size_t total = sizeof(k_gates) / sizeof(k_gates[0]);
+    size_t ok = 0;
 
-    unsigned int mcount = 0;
-    Method *methods = class_copyMethodList(cls, &mcount);
-    if (methods) {
-        for (unsigned int i = 0; i < mcount; i++) {
-            h120_log("  - %s  [%s]\n",
-                     sel_getName(method_getName(methods[i])),
-                     method_getTypeEncoding(methods[i]));
+    for (size_t i = 0; i < total; i++) {
+        uintptr_t *tbl = (uintptr_t *)(slide + k_gates[i].tbl_va);
+        uintptr_t s0 = strip_code_ptr(tbl[0]);
+        uintptr_t s1 = strip_code_ptr(tbl[1]);
+        if (s0 == slide + k_gates[i].t0_va && s1 == slide + k_gates[i].t1_va) {
+            tbl[0] = tbl[1];
+            ok++;
+        } else if (s0 == slide + k_gates[i].t1_va && s1 == slide + k_gates[i].t1_va) {
+            ok++;
         }
-        free(methods);
     }
 
-    Class meta = object_getClass((id)cls);
-    unsigned int cmcount = 0;
-    Method *cmethods = meta ? class_copyMethodList(meta, &cmcount) : NULL;
-    if (cmethods) {
-        for (unsigned int i = 0; i < cmcount; i++) {
-            h120_log("  + %s  [%s]\n",
-                     sel_getName(method_getName(cmethods[i])),
-                     method_getTypeEncoding(cmethods[i]));
-        }
-        free(cmethods);
-    }
+    h120_log("[patch] v1.0.10 proc=%s patched=%zu/%zu slide=0x%lx\n",
+             getprogname() ? getprogname() : "?", ok, total, (unsigned long)slide);
 }
 
-// 1. 放行 ECDSA 验签 + 首次命中 0hello120hz 时转储 TQFMMS
+// 2. 放行完整性 ECDSA 验签
 static unsigned char (*orig_SecKeyVerifySignature)(void *key, const void *algorithm, const void *signedData, const void *signature, void **error);
 static unsigned char hook_SecKeyVerifySignature(void *key, const void *algorithm, const void *signedData, const void *signature, void **error) {
-    const char *caller = hello120_caller_name(__builtin_return_address(0));
-    if (caller) {
-        if (!g_in_trace) {
-            g_in_trace = 1;
-            const char *pname = getprogname() ? getprogname() : "?";
-            h120_log("[verify] proc=%s caller=%s -> forced TRUE\n", pname, caller);
-            if (!g_tqfmms_dumped && strstr(caller, "0hello120hz") &&
-                (strcmp(pname, "SpringBoard") == 0 || strcmp(pname, "Preferences") == 0)) {
-                g_tqfmms_dumped = 1;
-                dump_class_info("TQFMMS");
-            }
-            g_in_trace = 0;
-        }
+    if (is_hello120_caller(__builtin_return_address(0))) {
         if (error) *error = NULL;
         return 1;
     }
     return orig_SecKeyVerifySignature(key, algorithm, signedData, signature, error);
 }
 
-// 2. 拦截 3 分钟后台自检定时器
+// 3. 屏蔽 3 分钟后台自检定时器
 static void (*orig_dispatch_source_set_timer)(void *source, uint64_t start, uint64_t interval, uint64_t leeway);
 static void hook_dispatch_source_set_timer(void *source, uint64_t start, uint64_t interval, uint64_t leeway) {
     if (interval == 180000000000ULL && leeway == 250000000ULL) {
@@ -189,73 +162,9 @@ static void hook_dispatch_source_set_timer(void *source, uint64_t start, uint64_
     orig_dispatch_source_set_timer(source, start, interval, leeway);
 }
 
-// 3. 仅在 Preferences 内追踪 cn.zqbb.fix120hz.plist 字典被查询的每一个键名
-static ret_id_obj_fn orig_dictWithFile = NULL;
-static id hook_dictWithFile(id self, SEL _cmd, id path) {
-    id res = orig_dictWithFile ? orig_dictWithFile(self, _cmd, path) : NULL;
-    if (!g_in_trace) {
-        g_in_trace = 1;
-        const char *p = nsstr_cstr(path);
-        const char *caller = hello120_caller_name(__builtin_return_address(0));
-        if (res && p && strstr(p, "fix120hz.plist")) {
-            track_dict(res);
-            h120_log("[dictTrack] caller=%s yw=%d ptr=%p path=%s\n",
-                     caller ? caller : "indirect", g_in_ywbyww, (void *)res, p);
-        }
-        g_in_trace = 0;
-    }
-    return res;
-}
-
-static void log_dict_lookup(const char *tag, id self, id key, id val, void *ret_addr) {
-    if (__builtin_expect(g_in_trace == 0 && (g_in_ywbyww > 0 || is_tracked_dict(self)), 0)) {
-        g_in_trace = 1;
-        const char *caller = hello120_caller_name(ret_addr);
-        h120_log("[%s] caller=%s yw=%d key=%s -> %s\n",
-                 tag, caller ? caller : "indirect", g_in_ywbyww,
-                 nsstr_cstr(key), val ? "HIT" : "nil");
-        g_in_trace = 0;
-    }
-}
-
-#define DEFINE_DICT_HOOK(NAME, TAG) \
-static ret_id_obj_fn orig_##NAME = NULL; \
-static id hook_##NAME(id self, SEL _cmd, id key) { \
-    id val = orig_##NAME ? orig_##NAME(self, _cmd, key) : NULL; \
-    log_dict_lookup(TAG, self, key, val, __builtin_return_address(0)); \
-    return val; \
-}
-
-DEFINE_DICT_HOOK(nsdict_sub, "sub")
-DEFINE_DICT_HOOK(dictI_sub, "subI")
-DEFINE_DICT_HOOK(dictM_sub, "subM")
-DEFINE_DICT_HOOK(dictI_get, "getI")
-DEFINE_DICT_HOOK(dictM_get, "getM")
-DEFINE_DICT_HOOK(dictS_get, "getS")
-DEFINE_DICT_HOOK(dict0_get, "get0")
-
-static void hook_dict_sel(const char *cls_name, const char *sel_name, IMP hook_fn, ret_id_obj_fn *orig_out) {
-    Class cls = objc_getClass(cls_name);
-    if (!cls) return;
-    SEL sel = sel_registerName(sel_name);
-    if (has_own_method(cls, sel)) {
-        MSHookMessageEx(cls, sel, hook_fn, (IMP *)orig_out);
-    }
-}
-
-// 4. 设置包 Hook
+// 4. 设置界面解锁（仅在 Preferences 进程启用）
 static BOOL hook_ret_yes(id self, SEL _cmd) { return 1; }
 static BOOL hook_ret_no(id self, SEL _cmd) { return 0; }
-
-static ret_bool_fn orig_root_YWBYWW = NULL;
-static BOOL hook_root_YWBYWW(id self, SEL _cmd) {
-    h120_log("[hook] YWBYWW >>> ENTER\n");
-    g_in_ywbyww++;
-    BOOL orig = orig_root_YWBYWW ? orig_root_YWBYWW(self, _cmd) : 0;
-    g_in_ywbyww--;
-    h120_log("[hook] YWBYWW <<< EXIT orig=%d -> forced 1\n", (int)orig);
-    return 1;
-}
 
 static cdu_fn orig_root_CDUIUZ = NULL;
 static id hook_root_CDUIUZ(id self, SEL _cmd, BOOL arg1, BOOL failed) {
@@ -272,21 +181,14 @@ static void hook_act_setAct(id self, SEL _cmd, BOOL v) {
     if (orig_act_setAct) orig_act_setAct(self, _cmd, 1);
 }
 
-static int g_prefs_hooked = 0;
-
-static void try_hook_prefs(const char *trigger) {
+static void try_hook_prefs(void) {
     if (g_prefs_hooked || !is_preferences_proc()) return;
     Class rootCls = objc_getClass("hello120hzPreRootListController");
     if (!rootCls) return;
 
     g_prefs_hooked = 1;
-    if (!g_tqfmms_dumped) {
-        g_tqfmms_dumped = 1;
-        dump_class_info("TQFMMS");
-    }
-
     if (has_own_method(rootCls, sel_registerName("YWBYWW")))
-        MSHookMessageEx(rootCls, sel_registerName("YWBYWW"), (IMP)hook_root_YWBYWW, (IMP *)&orig_root_YWBYWW);
+        MSHookMessageEx(rootCls, sel_registerName("YWBYWW"), (IMP)hook_ret_yes, NULL);
     if (has_own_method(rootCls, sel_registerName("CDUIUZ:failed:")))
         MSHookMessageEx(rootCls, sel_registerName("CDUIUZ:failed:"), (IMP)hook_root_CDUIUZ, (IMP *)&orig_root_CDUIUZ);
     if (has_own_method(rootCls, sel_registerName("revalidationFailed")))
@@ -301,7 +203,6 @@ static void try_hook_prefs(const char *trigger) {
         if (has_own_method(actCls, sel_registerName("setActivated:")))
             MSHookMessageEx(actCls, sel_registerName("setActivated:"), (IMP)hook_act_setAct, (IMP *)&orig_act_setAct);
     }
-    h120_log("[hook] v1.0.9 ready via %s\n", trigger);
 }
 
 static bundle_load_fn orig_bundle_load = NULL;
@@ -310,46 +211,29 @@ static bundle_principal_fn orig_bundle_principal = NULL;
 
 static BOOL hook_bundle_load(id self, SEL _cmd) {
     BOOL ok = orig_bundle_load ? orig_bundle_load(self, _cmd) : 0;
-    if (ok && !g_prefs_hooked) try_hook_prefs("NSBundle.load");
+    if (ok && !g_prefs_hooked) try_hook_prefs();
     return ok;
 }
 
 static BOOL hook_bundle_loadErr(id self, SEL _cmd, id *err) {
     BOOL ok = orig_bundle_loadErr ? orig_bundle_loadErr(self, _cmd, err) : 0;
-    if (ok && !g_prefs_hooked) try_hook_prefs("NSBundle.loadAndReturnError:");
+    if (ok && !g_prefs_hooked) try_hook_prefs();
     return ok;
 }
 
 static Class hook_bundle_principal(id self, SEL _cmd) {
     Class cls = orig_bundle_principal ? orig_bundle_principal(self, _cmd) : NULL;
-    if (!g_prefs_hooked) try_hook_prefs("NSBundle.principalClass");
+    if (!g_prefs_hooked) try_hook_prefs();
     return cls;
 }
 
 __attribute__((constructor))
 static void h120_bypass_init(void) {
-    const char *pname = getprogname();
-    if (pname && (strcmp(pname, "Preferences") == 0 || strcmp(pname, "SpringBoard") == 0)) {
-        h120_log("[init] 00H120Bypass v1.0.9 loaded in %s\n", pname);
-    }
-
+    _dyld_register_func_for_add_image(on_image_added);
     MSHookFunction((void *)SecKeyVerifySignature, (void *)hook_SecKeyVerifySignature, (void **)&orig_SecKeyVerifySignature);
     MSHookFunction((void *)dispatch_source_set_timer, (void *)hook_dispatch_source_set_timer, (void **)&orig_dispatch_source_set_timer);
 
     if (is_preferences_proc()) {
-        Class dictMeta = object_getClass((id)objc_getClass("NSDictionary"));
-        if (dictMeta) {
-            MSHookMessageEx(dictMeta, sel_registerName("dictionaryWithContentsOfFile:"), (IMP)hook_dictWithFile, (IMP *)&orig_dictWithFile);
-        }
-
-        hook_dict_sel("NSDictionary", "objectForKeyedSubscript:", (IMP)hook_nsdict_sub, &orig_nsdict_sub);
-        hook_dict_sel("__NSDictionaryI", "objectForKeyedSubscript:", (IMP)hook_dictI_sub, &orig_dictI_sub);
-        hook_dict_sel("__NSDictionaryM", "objectForKeyedSubscript:", (IMP)hook_dictM_sub, &orig_dictM_sub);
-        hook_dict_sel("__NSDictionaryI", "objectForKey:", (IMP)hook_dictI_get, &orig_dictI_get);
-        hook_dict_sel("__NSDictionaryM", "objectForKey:", (IMP)hook_dictM_get, &orig_dictM_get);
-        hook_dict_sel("__NSSingleEntryDictionaryI", "objectForKey:", (IMP)hook_dictS_get, &orig_dictS_get);
-        hook_dict_sel("__NSDictionary0", "objectForKey:", (IMP)hook_dict0_get, &orig_dict0_get);
-
         Class nsBundle = objc_getClass("NSBundle");
         if (nsBundle) {
             MSHookMessageEx(nsBundle, sel_registerName("load"), (IMP)hook_bundle_load, (IMP *)&orig_bundle_load);

@@ -92,6 +92,20 @@ static const gate_patch_t k_hcpu_gates[] = {
     { 0x243720, 0x132ec4, 0x132efc, 1 }, // 0x132b40 skip notification license recheck
 };
 
+// holdcpu.bundle/holdcpu (真机实装版, MD5 68c93f7d971c45a0b88de9e087f8dcb2) 5 处自检/复检门控表
+static const gate_patch_t k_holdcpu_gates[] = {
+    { 0x3cee10, 0x1b870c, 0x1b8744, 1 }, // 0x1b699c SHA256 integrity gate
+    { 0x3d2020, 0x1ce664, 0x1ce670, 1 }, // 0x1ce520 SHA256 gate
+    { 0x3d2040, 0x1ce6bc, 0x1ce6c4, 1 }, // 0x1ce520 skip periodic license recheck
+    { 0x3e22b0, 0x26aa88, 0x26aac4, 1 }, // 0x26a6fc skip notification recheck
+    { 0x3fa5b0, 0x283908, 0x28368c, 1 }, // 0x28206c SHA256 gate
+};
+
+static int g_holdcpu_patched = 0;
+
+static uint8_t hook_holdcpu_ret1_u8(void) { return 1; }
+static int hook_holdcpu_ret0_i32(void) { return 0; }
+
 static int g_h120_patched = 0;
 static int g_hcpu_patched = 0;
 static int g_prefs_hooked = 0;
@@ -194,16 +208,28 @@ static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) 
         g_h120_patched = 1;
         size_t total = sizeof(k_h120_3312_gates) / sizeof(k_h120_3312_gates[0]);
         size_t ok = apply_gates(slide, k_h120_3312_gates, total);
-        h120_log("[patch-120hz] v1.2.3 proc=%s patched=%zu/%zu\n",
+        h120_log("[patch-120hz] v1.2.4 proc=%s patched=%zu/%zu\n",
                  getprogname() ? getprogname() : "?", ok, total);
     } else if (!g_hcpu_patched && strstr(info.dli_fname, "0HelloCPU.dylib")) {
         g_hcpu_patched = 1;
         size_t total = sizeof(k_hcpu_gates) / sizeof(k_hcpu_gates[0]);
         size_t ok = apply_gates(slide, k_hcpu_gates, total);
-        h120_log("[patch-cpu] v1.2.3 proc=%s patched=%zu/%zu\n",
+        h120_log("[patch-cpu] v1.2.4 proc=%s patched=%zu/%zu\n",
                  getprogname() ? getprogname() : "?", ok, total);
-        os_log(OS_LOG_DEFAULT, "[00H120Bypass] patch-cpu v1.2.3 proc=%{public}s patched=%zu/%zu",
+        os_log(OS_LOG_DEFAULT, "[00H120Bypass] patch-cpu v1.2.4 proc=%{public}s patched=%zu/%zu",
                getprogname() ? getprogname() : "?", ok, total);
+    } else if (!g_holdcpu_patched && strstr(info.dli_fname, "holdcpu.bundle/holdcpu")) {
+        g_holdcpu_patched = 1;
+        size_t total = sizeof(k_holdcpu_gates) / sizeof(k_holdcpu_gates[0]);
+        size_t ok = apply_gates(slide, k_holdcpu_gates, total);
+        if (ok == total) {
+            MSHookFunction((void *)(slide + 0x178688), (void *)hook_holdcpu_ret1_u8, NULL);
+            MSHookFunction((void *)(slide + 0x177150), (void *)hook_holdcpu_ret1_u8, NULL);
+            MSHookFunction((void *)(slide + 0x177bf0), (void *)hook_holdcpu_ret0_i32, NULL);
+            MSHookFunction((void *)(slide + 0x179c70), (void *)hook_holdcpu_ret1_u8, NULL);
+        }
+        h120_log("[patch-holdcpu] v1.2.4 proc=%s patched=%zu/%zu\n",
+                 getprogname() ? getprogname() : "?", ok, total);
     }
 }
 

@@ -171,6 +171,13 @@ static size_t apply_gates(uintptr_t slide, const gate_patch_t *gates, size_t tot
             ok++;
         } else if (s0 == want && s1 == want) {
             ok++;
+        } else if (i == 0) {
+            h120_log("[miss] proc=%s tbl=0x%lx raw=(0x%lx,0x%lx) off=(0x%lx,0x%lx) want=(0x%lx,0x%lx)\n",
+                     getprogname() ? getprogname() : "?",
+                     (unsigned long)gates[i].tbl_va,
+                     (unsigned long)tbl[0], (unsigned long)tbl[1],
+                     (unsigned long)(s0 - slide), (unsigned long)(s1 - slide),
+                     (unsigned long)gates[i].t0_va, (unsigned long)gates[i].t1_va);
         }
     }
     return ok;

@@ -29,66 +29,66 @@ typedef struct {
     int keep_idx; // 0: tbl[1]=tbl[0], 1: tbl[0]=tbl[1]
 } gate_patch_t;
 
-// 0hello120hz.dylib (v3.3.12) 全库 34 处门控跳转表（__DATA,__data，addrDiv=0）
+// 0hello120hz.dylib (真机实装版, MD5 f18a0ab3c78216e71a126edf29ad4390) 全库 34 处门控跳转表
 static const gate_patch_t k_h120_3312_gates[] = {
-    // init_0 (0xe7ec & 0x25410) 入口完整性门控
-    { 0x289f78, 0x00f2cc, 0x00f1a8, 1 }, // 0xe7ec SHA256 gate (0xf350)
-    { 0x28d218, 0x026a90, 0x026d54, 0 }, // 0x25410 post-init gate
+    // init_0 (0xb570) & entry_fn_B (0x21d1c) 入口完整性门控
+    { 0x289f10, 0x00c018, 0x00befc, 1 }, // 0xb570 SHA256 gate (0xc09c)
+    { 0x28d1a0, 0x023494, 0x023740, 0 }, // 0x21d1c post-init gate
 
-    // 0x2c5a4 空凭证前置拦截
-    { 0x28de08, 0x02ddbc, 0x02d968, 1 }, // post-0x2f198
-    { 0x28de18, 0x02da0c, 0x02ddb4, 0 }, // post-0x345a4
+    // 0x29184 空凭证前置拦截
+    { 0x28dd90, 0x02a9a8, 0x02a55c, 1 }, // post-0x2bec4
+    { 0x28dda0, 0x02a604, 0x02a9a0, 0 }, // post-0x313b0
 
     // 第一级 SHA256/完整性门控
-    { 0x28de78, 0x02dcec, 0x02dda8, 0 }, // 0x2c5a4 integrity gate
-    { 0x297328, 0x092000, 0x092038, 1 }, // 0x8f950 SHA256 gate
-    { 0x297448, 0x096b0c, 0x096b1c, 1 }, // 0x926d8 SHA256 gate
-    { 0x297558, 0x09b1d0, 0x09b208, 1 }, // 0x97884 SHA256 gate
+    { 0x28de00, 0x02a8d8, 0x02a994, 0 }, // 0x29184 integrity gate
+    { 0x2972b0, 0x08ed00, 0x08ed38, 1 }, // 0x8c6a0 SHA256 gate
+    { 0x2973d0, 0x093830, 0x093840, 1 }, // 0x8f3c8 SHA256 gate
+    { 0x2974e0, 0x097ee4, 0x097f1c, 1 }, // 0x94590 SHA256 gate
 
     // 后台定时器 SHA256 回调放行
-    { 0x29aa58, 0x0b1f60, 0x0b1f94, 1 }, // 0xb1e84 timer SHA callback
-    { 0x2a3198, 0x0ecfac, 0x0ecfe0, 1 }, // 0xeced0 timer SHA callback
+    { 0x29a9e0, 0x0aee80, 0x0aeeb4, 1 }, // 0xaeda4 timer SHA callback
+    { 0x2a3120, 0x0ea768, 0x0ea79c, 1 }, // 0xea68c timer SHA callback
 
     // 第二级授权门控（主初始化 + 3 个 Hook 安装器 + helper）
-    { 0x28de88, 0x02ddb4, 0x02dd70, 1 }, // 0x2c5a4 main init -> install hooks
-    { 0x297338, 0x092318, 0x09207c, 1 }, // 0x8f950 MSHookMessageEx installer
-    { 0x297458, 0x096e80, 0x096b58, 1 }, // 0x926d8 MSHookFunction/notify installer
-    { 0x297528, 0x097858, 0x0977e0, 1 }, // 0x96ef8 helper gate
-    { 0x297568, 0x09b244, 0x09b264, 1 }, // 0x97884 dlopen/MSHookFunction installer
+    { 0x28de10, 0x02a9a0, 0x02a95c, 1 }, // 0x29184 main init -> install hooks
+    { 0x2972c0, 0x08f018, 0x08ed7c, 1 }, // 0x8c6a0 MSHookMessageEx installer
+    { 0x2973e0, 0x093b9c, 0x09387c, 1 }, // 0x8f3c8 MSHookFunction/notify installer
+    { 0x2974b0, 0x094564, 0x0944ec, 1 }, // 0x93c20 helper gate
+    { 0x2974f0, 0x097f58, 0x097f78, 1 }, // 0x94590 dlopen/MSHookFunction installer
 
-    // 8 处刷新率回调门控
-    { 0x29dae8, 0x0c6400, 0x0c6404, 1 }, // 0xc6288
-    { 0x29db08, 0x0c65f4, 0x0c65f8, 1 }, // 0xc6480
-    { 0x29db28, 0x0c67f4, 0x0c67f8, 1 }, // 0xc6670
-    { 0x29db48, 0x0c69ec, 0x0c69f0, 1 }, // 0xc6878
-    { 0x29db68, 0x0c6bc0, 0x0c6bec, 1 }, // 0xc6a68
-    { 0x29db88, 0x0c6d90, 0x0c6d94, 1 }, // 0xc6c18
-    { 0x29dba8, 0x0c6f80, 0x0c6f84, 1 }, // 0xc6e0c
-    { 0x29dbc8, 0x0c714c, 0x0c7178, 1 }, // 0xc6ff4
+    // 8 处刷新率回调门控 (0xc3608..0xc4380)
+    { 0x29da70, 0x0c3780, 0x0c3784, 1 }, // 0xc3608
+    { 0x29da90, 0x0c3974, 0x0c3978, 1 }, // 0xc3800
+    { 0x29dab0, 0x0c3b74, 0x0c3b78, 1 }, // 0xc39f0
+    { 0x29dad0, 0x0c3d74, 0x0c3d78, 1 }, // 0xc3c00
+    { 0x29daf0, 0x0c3f48, 0x0c3f74, 1 }, // 0xc3df0
+    { 0x29db10, 0x0c4118, 0x0c411c, 1 }, // 0xc3fa0
+    { 0x29db30, 0x0c430c, 0x0c4310, 1 }, // 0xc4198
+    { 0x29db50, 0x0c44d8, 0x0c4504, 1 }, // 0xc4380
 
-    // 5 处扩展门控
-    { 0x2a6228, 0x101880, 0x101838, 1 }, // 0x101504 gate 1
-    { 0x2a6248, 0x101944, 0x1018f8, 1 }, // 0x101504 gate 2
-    { 0x2a6278, 0x1021d8, 0x101edc, 1 }, // 0x1019cc
-    { 0x2a62f8, 0x10254c, 0x102580, 1 }, // 0x1022d4
-    { 0x2a6338, 0x102918, 0x102934, 1 }, // 0x1026cc
+    // 5 处扩展门控 (0xffcb4..0x100e9c)
+    { 0x2a61b0, 0x10003c, 0x0ffff4, 1 }, // 0xffcb4 gate 1
+    { 0x2a61d0, 0x100100, 0x1000b4, 1 }, // 0xffcb4 gate 2
+    { 0x2a6200, 0x1009a8, 0x100698, 1 }, // 0x100188
+    { 0x2a6280, 0x100d1c, 0x100d50, 1 }, // 0x100aa4
+    { 0x2a62c0, 0x1010e8, 0x101104, 1 }, // 0x100e9c
 
-    // 3.3.12 新增 6 处门控（0x1211ac..0x1227f8）
-    { 0x2aa928, 0x121598, 0x121494, 1 }, // 0x1211ac
-    { 0x2aa9a8, 0x1218e4, 0x121870, 1 }, // 0x1215cc
-    { 0x2aaa48, 0x122548, 0x122560, 1 }, // 0x121c5c SHA
-    { 0x2aaa58, 0x122750, 0x12266c, 1 }, // 0x121c5c GATE
-    { 0x2aaab8, 0x124118, 0x124134, 1 }, // 0x1227f8 SHA
-    { 0x2aaac8, 0x124170, 0x124450, 1 }, // 0x1227f8 GATE
+    // 3.3.12 新增 6 处门控 (0x11ebe0..0x120234)
+    { 0x2aa8b0, 0x11eff0, 0x11eeac, 1 }, // 0x11ebe0
+    { 0x2aa930, 0x11f338, 0x11f2c4, 1 }, // 0x11f024
+    { 0x2aa9d0, 0x11ffac, 0x11ffc4, 1 }, // 0x11f6a8 SHA
+    { 0x2aa9e0, 0x12019c, 0x1200c8, 1 }, // 0x11f6a8 GATE
+    { 0x2aaa40, 0x121a90, 0x121aac, 1 }, // 0x120234 SHA
+    { 0x2aaa50, 0x121ae8, 0x121de0, 1 }, // 0x120234 GATE
 };
 
-// 0HelloCPU.dylib 核心 5 处门控跳转表（__DATA,__data，addrDiv=0）
+// 0HelloCPU.dylib (真机实装版, MD5 2d085689ee8ea29516d6be4fac6ee1a0) 核心 5 处门控跳转表
 static const gate_patch_t k_hcpu_gates[] = {
-    { 0x20cbd0, 0x03d95c, 0x03d9b0, 1 }, // 0x3b7cc init_0 -> install all thermalmonitord/Prefs hooks
-    { 0x238b88, 0x0850b4, 0x085104, 1 }, // 0x82f80 SHA256 integrity gate
-    { 0x23bdc8, 0x09ae58, 0x09ae64, 1 }, // 0x9ad14 SHA256 gate
-    { 0x23bde8, 0x09aec4, 0x09aecc, 1 }, // 0x9ad14 skip periodic license recheck
-    { 0x24c408, 0x138558, 0x138594, 1 }, // 0x138194 skip notification license recheck
+    { 0x204740, 0x039720, 0x039774, 1 }, // 0x37644 init_0 -> install all thermalmonitord/Prefs hooks
+    { 0x230280, 0x080b6c, 0x080ba4, 1 }, // 0x7ebcc SHA256 integrity gate
+    { 0x233490, 0x095d4c, 0x095d58, 1 }, // 0x95c08 SHA256 gate
+    { 0x2334b0, 0x095da4, 0x095dac, 1 }, // 0x95c08 skip periodic license recheck
+    { 0x243720, 0x132ec4, 0x132efc, 1 }, // 0x132b40 skip notification license recheck
 };
 
 static int g_h120_patched = 0;
@@ -172,10 +172,9 @@ static size_t apply_gates(uintptr_t slide, const gate_patch_t *gates, size_t tot
         } else if (s0 == want && s1 == want) {
             ok++;
         } else if (i == 0) {
-            h120_log("[miss] proc=%s tbl=0x%lx raw=(0x%lx,0x%lx) off=(0x%lx,0x%lx) want=(0x%lx,0x%lx)\n",
+            h120_log("[miss] proc=%s tbl=0x%lx off=(0x%lx,0x%lx) want=(0x%lx,0x%lx)\n",
                      getprogname() ? getprogname() : "?",
                      (unsigned long)gates[i].tbl_va,
-                     (unsigned long)tbl[0], (unsigned long)tbl[1],
                      (unsigned long)(s0 - slide), (unsigned long)(s1 - slide),
                      (unsigned long)gates[i].t0_va, (unsigned long)gates[i].t1_va);
         }
@@ -194,13 +193,13 @@ static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) 
         g_h120_patched = 1;
         size_t total = sizeof(k_h120_3312_gates) / sizeof(k_h120_3312_gates[0]);
         size_t ok = apply_gates(slide, k_h120_3312_gates, total);
-        h120_log("[patch-120hz] v1.2.0 proc=%s patched=%zu/%zu\n",
+        h120_log("[patch-120hz] v1.2.2 proc=%s patched=%zu/%zu\n",
                  getprogname() ? getprogname() : "?", ok, total);
     } else if (!g_hcpu_patched && strstr(info.dli_fname, "0HelloCPU.dylib")) {
         g_hcpu_patched = 1;
         size_t total = sizeof(k_hcpu_gates) / sizeof(k_hcpu_gates[0]);
         size_t ok = apply_gates(slide, k_hcpu_gates, total);
-        h120_log("[patch-cpu] v1.2.0 proc=%s patched=%zu/%zu\n",
+        h120_log("[patch-cpu] v1.2.2 proc=%s patched=%zu/%zu\n",
                  getprogname() ? getprogname() : "?", ok, total);
     }
 }

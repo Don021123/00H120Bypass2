@@ -21,6 +21,7 @@ typedef BOOL (*bundle_load_err_fn)(id, SEL, id *);
 typedef Class (*bundle_principal_fn)(id, SEL);
 
 extern unsigned char SecKeyVerifySignature(void *key, const void *algorithm, const void *signedData, const void *signature, void **error);
+extern uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_queue_t queue, void *handler);
 
 typedef struct {
     uintptr_t tbl_va;
@@ -29,8 +30,12 @@ typedef struct {
     int keep_idx; // 0: tbl[1]=tbl[0], 1: tbl[0]=tbl[1]
 } h120_gate_t;
 
-// 0hello120hz.dylib 全库 22 处门控跳转表（4 处第一级自检 + 18 处授权门控，均在 __DATA,__data，addrDiv=0）
+// 0hello120hz.dylib 全库 24 处门控跳转表（2 处 init_0 入口自检 + 4 处第一级自检 + 18 处授权门控）
 static const h120_gate_t k_gates[] = {
+    // init_0 (0xb6c0) 入口完整性门控
+    { 0x255db0, 0x00d87c, 0x00d384, 1 }, // 0xb6c0 SHA256 gate (0xd990: [0]=exit, [1]=continue)
+    { 0x255dd0, 0x00d5b8, 0x00d86c, 0 }, // 0xb6c0 post-0x1806a8 gate (0x235c0: [0]=continue, [1]=exit)
+
     // 第一级 SHA256/完整性门控
     { 0x259af0, 0x029e8c, 0x029f48, 0 }, // 0x28688 integrity gate ([0]=continue, [1]=fail)
     { 0x262e80, 0x08f0d0, 0x08f108, 1 }, // 0x8c9c4 integrity gate ([0]=fail, [1]=continue)
@@ -64,6 +69,7 @@ static __thread int g_in_mshook = 0;
 
 static void (*orig_MSHookMessageEx)(Class _class, SEL message, IMP hook, IMP *old) = NULL;
 static void (*orig_MSHookFunction)(void *symbol, void *replace, void **result) = NULL;
+static uint32_t (*orig_notify_register_dispatch)(const char *name, int *out_token, dispatch_queue_t queue, void *handler) = NULL;
 
 static int is_preferences_proc(void) {
     const char *p = getprogname();
@@ -142,7 +148,7 @@ static void log_state_cb(void *ctx) {
              (unsigned)en, minf, r0, r1, r2, f0, f4, f8, fc, f10);
 }
 
-// 1. 0hello120hz.dylib 映射完成、构造函数运行前，覆写全部 22 张 __DATA 门控跳转表
+// 1. 0hello120hz.dylib 映射完成、构造函数运行前，覆写全部 24 张 __DATA 门控跳转表
 static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) {
     if (g_engine_patched || !mh) return;
     Dl_info info;
@@ -169,7 +175,7 @@ static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) 
         }
     }
 
-    h120_log("[patch] v1.0.11 proc=%s patched=%zu/%zu slide=0x%lx\n",
+    h120_log("[patch] v1.0.12 proc=%s patched=%zu/%zu slide=0x%lx\n",
              getprogname() ? getprogname() : "?", ok, total, (unsigned long)slide);
 
     if (is_log_proc()) {
@@ -185,12 +191,13 @@ static unsigned char (*orig_SecKeyVerifySignature)(void *key, const void *algori
 static unsigned char hook_SecKeyVerifySignature(void *key, const void *algorithm, const void *signedData, const void *signature, void **error) {
     if (is_hello120_caller(__builtin_return_address(0))) {
         if (error) *error = NULL;
+        h120_log("[verify] proc=%s -> forced TRUE\n", getprogname() ? getprogname() : "?");
         return 1;
     }
     return orig_SecKeyVerifySignature(key, algorithm, signedData, signature, error);
 }
 
-// 3. 屏蔽 0hello120hz 的 3 分钟后台自检/回查定时器（不限 leeway）
+// 3. 屏蔽 0hello120hz 的 3 分钟后台自检/回查定时器
 static void (*orig_dispatch_source_set_timer)(dispatch_source_t source, dispatch_time_t start, uint64_t interval, uint64_t leeway);
 static void hook_dispatch_source_set_timer(dispatch_source_t source, dispatch_time_t start, uint64_t interval, uint64_t leeway) {
     if ((interval == 180000000000ULL && leeway == 250000000ULL) ||
@@ -201,7 +208,16 @@ static void hook_dispatch_source_set_timer(dispatch_source_t source, dispatch_ti
     orig_dispatch_source_set_timer(source, start, interval, leeway);
 }
 
-// 4. 透传观测 0hello120hz.dylib 是否真正调用了 MSHookMessageEx / MSHookFunction
+// 4. 透传观测入口通知注册与 MSHook 调用
+static uint32_t hook_notify_register_dispatch(const char *name, int *out_token, dispatch_queue_t queue, void *handler) {
+    if (is_log_proc() && is_hello120_caller(__builtin_return_address(0))) {
+        h120_log("[notify] proc=%s name=%s\n",
+                 getprogname() ? getprogname() : "?",
+                 name ? name : "(null)");
+    }
+    return orig_notify_register_dispatch(name, out_token, queue, handler);
+}
+
 static void hook_MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old) {
     if (!g_in_mshook && is_log_proc()) {
         g_in_mshook = 1;
@@ -313,6 +329,7 @@ static void h120_bypass_init(void) {
     }
 
     if (is_log_proc()) {
+        MSHookFunction((void *)notify_register_dispatch, (void *)hook_notify_register_dispatch, (void **)&orig_notify_register_dispatch);
         MSHookFunction((void *)MSHookMessageEx, (void *)hook_MSHookMessageEx, (void **)&orig_MSHookMessageEx);
         MSHookFunction((void *)MSHookFunction, (void *)hook_MSHookFunction, (void **)&orig_MSHookFunction);
     }

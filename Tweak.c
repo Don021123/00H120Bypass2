@@ -9,6 +9,7 @@
 #include <mach-o/dyld.h>
 #include <objc/runtime.h>
 #include <substrate.h>
+#include <os/log.h>
 
 #if defined(__arm64e__) && __has_include(<ptrauth.h>)
 #include <ptrauth.h>
@@ -193,14 +194,16 @@ static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) 
         g_h120_patched = 1;
         size_t total = sizeof(k_h120_3312_gates) / sizeof(k_h120_3312_gates[0]);
         size_t ok = apply_gates(slide, k_h120_3312_gates, total);
-        h120_log("[patch-120hz] v1.2.2 proc=%s patched=%zu/%zu\n",
+        h120_log("[patch-120hz] v1.2.3 proc=%s patched=%zu/%zu\n",
                  getprogname() ? getprogname() : "?", ok, total);
     } else if (!g_hcpu_patched && strstr(info.dli_fname, "0HelloCPU.dylib")) {
         g_hcpu_patched = 1;
         size_t total = sizeof(k_hcpu_gates) / sizeof(k_hcpu_gates[0]);
         size_t ok = apply_gates(slide, k_hcpu_gates, total);
-        h120_log("[patch-cpu] v1.2.2 proc=%s patched=%zu/%zu\n",
+        h120_log("[patch-cpu] v1.2.3 proc=%s patched=%zu/%zu\n",
                  getprogname() ? getprogname() : "?", ok, total);
+        os_log(OS_LOG_DEFAULT, "[00H120Bypass] patch-cpu v1.2.3 proc=%{public}s patched=%zu/%zu",
+               getprogname() ? getprogname() : "?", ok, total);
     }
 }
 
@@ -229,7 +232,12 @@ static BOOL hook_ret_no(id self, SEL _cmd) { return 0; }
 
 static cdu_fn orig_root_CDUIUZ = NULL;
 static id hook_root_CDUIUZ(id self, SEL _cmd, BOOL arg1, BOOL failed) {
-    return orig_root_CDUIUZ ? orig_root_CDUIUZ(self, _cmd, arg1, 0) : NULL;
+    return orig_root_CDUIUZ ? orig_root_CDUIUZ(self, _cmd, 1, 0) : NULL;
+}
+
+static cdu_fn orig_root_KGMXVH = NULL;
+static id hook_root_KGMXVH(id self, SEL _cmd, BOOL arg1, BOOL failed) {
+    return orig_root_KGMXVH ? orig_root_KGMXVH(self, _cmd, 1, 0) : NULL;
 }
 
 static set_bool_fn orig_root_setFail = NULL;
@@ -250,8 +258,12 @@ static void try_hook_prefs(void) {
     g_prefs_hooked = 1;
     if (has_own_method(rootCls, sel_registerName("YWBYWW")))
         MSHookMessageEx(rootCls, sel_registerName("YWBYWW"), (IMP)hook_ret_yes, NULL);
+    if (has_own_method(rootCls, sel_registerName("HHQWEM")))
+        MSHookMessageEx(rootCls, sel_registerName("HHQWEM"), (IMP)hook_ret_yes, NULL);
     if (has_own_method(rootCls, sel_registerName("CDUIUZ:failed:")))
         MSHookMessageEx(rootCls, sel_registerName("CDUIUZ:failed:"), (IMP)hook_root_CDUIUZ, (IMP *)&orig_root_CDUIUZ);
+    if (has_own_method(rootCls, sel_registerName("KGMXVH:failed:")))
+        MSHookMessageEx(rootCls, sel_registerName("KGMXVH:failed:"), (IMP)hook_root_KGMXVH, (IMP *)&orig_root_KGMXVH);
     if (has_own_method(rootCls, sel_registerName("revalidationFailed")))
         MSHookMessageEx(rootCls, sel_registerName("revalidationFailed"), (IMP)hook_ret_no, NULL);
     if (has_own_method(rootCls, sel_registerName("setRevalidationFailed:")))

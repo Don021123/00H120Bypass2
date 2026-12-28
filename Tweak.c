@@ -30,11 +30,15 @@ typedef struct {
     int keep_idx; // 0: tbl[1]=tbl[0], 1: tbl[0]=tbl[1]
 } h120_gate_t;
 
-// 0hello120hz.dylib 全库 24 处门控跳转表（2 处 init_0 入口自检 + 4 处第一级自检 + 18 处授权门控）
+// 0hello120hz.dylib 全库 26 处门控跳转表（2 处 init_0 + 2 处空凭证拦截 + 4 处第一级自检 + 18 处授权门控）
 static const h120_gate_t k_gates[] = {
     // init_0 (0xb6c0) 入口完整性门控
     { 0x255db0, 0x00d87c, 0x00d384, 1 }, // 0xb6c0 SHA256 gate (0xd990: [0]=exit, [1]=continue)
     { 0x255dd0, 0x00d5b8, 0x00d86c, 0 }, // 0xb6c0 post-0x1806a8 gate (0x235c0: [0]=continue, [1]=exit)
+
+    // 0x28688 空凭证前置拦截（检查 plist 中 upLicense/license 是否存在及长度）
+    { 0x259a60, 0x029fb8, 0x029b04, 1 }, // 0x28688 post-0x2b5f8 gate ([0]=exit, [1]=continue)
+    { 0x259a90, 0x029bd8, 0x029fb8, 0 }, // 0x28688 post-0x3049c gate ([0]=continue, [1]=exit)
 
     // 第一级 SHA256/完整性门控
     { 0x259af0, 0x029e8c, 0x029f48, 0 }, // 0x28688 integrity gate ([0]=continue, [1]=fail)
@@ -148,7 +152,7 @@ static void log_state_cb(void *ctx) {
              (unsigned)en, minf, r0, r1, r2, f0, f4, f8, fc, f10);
 }
 
-// 1. 0hello120hz.dylib 映射完成、构造函数运行前，覆写全部 24 张 __DATA 门控跳转表
+// 1. 0hello120hz.dylib 映射完成、构造函数运行前，覆写全部 26 张 __DATA 门控跳转表
 static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) {
     if (g_engine_patched || !mh) return;
     Dl_info info;
@@ -175,7 +179,7 @@ static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) 
         }
     }
 
-    h120_log("[patch] v1.0.12 proc=%s patched=%zu/%zu slide=0x%lx\n",
+    h120_log("[patch] v1.0.13 proc=%s patched=%zu/%zu slide=0x%lx\n",
              getprogname() ? getprogname() : "?", ok, total, (unsigned long)slide);
 
     if (is_log_proc()) {

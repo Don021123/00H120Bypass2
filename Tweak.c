@@ -167,14 +167,13 @@ static uint8_t hook_holdcpu_179c70(uint32_t arg) {
     return 1;
 }
 
-static id (*orig_holdcpu_39550)(void *st32, uint8_t isChinese);
+static uintptr_t (*orig_holdcpu_39550)(void *st32, uint8_t isChinese);
 
-static id hook_holdcpu_39550(void *st32, uint8_t isChinese) {
-    // 第2步：入口修正 struct32 + 12
+static uintptr_t hook_holdcpu_39550(void *st32, uint8_t isChinese) {
     if (st32) {
         int *f12 = (int *)((uint8_t *)st32 + 12);
-        int f20 = *(int *)((uint8_t *)st32 + 20);
-        int f24 = *(int *)((uint8_t *)st32 + 24);
+        int f20  = *(int *)((uint8_t *)st32 + 20);
+        int f24  = *(int *)((uint8_t *)st32 + 24);
 
         h120_log("[holdcpu] 0x39550 hit: +12=%d +20=%d +24=%d isCN=%u\n",
                  *f12, f20, f24, isChinese);
@@ -183,7 +182,7 @@ static id hook_holdcpu_39550(void *st32, uint8_t isChinese) {
             *f12 = 7;
         }
     }
-    return orig_holdcpu_39550 ? orig_holdcpu_39550(st32, isChinese) : NULL;
+    return orig_holdcpu_39550 ? orig_holdcpu_39550(st32, isChinese) : 0;
 }
 
 static uintptr_t strip_code_ptr(uintptr_t ptr) {

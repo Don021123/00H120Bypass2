@@ -102,13 +102,12 @@ static const gate_patch_t k_holdcpu_gates[] = {
 };
 
 static int g_holdcpu_patched = 0;
-
-static uint8_t hook_holdcpu_ret1_u8(void) { return 1; }
-static int hook_holdcpu_ret0_i32(void) { return 0; }
-
 static int g_h120_patched = 0;
 static int g_hcpu_patched = 0;
 static int g_prefs_hooked = 0;
+
+static uint8_t hook_holdcpu_ret1_u8(void) { return 1; }
+static int hook_holdcpu_ret0_i32(void) { return 0; }
 
 static int is_preferences_proc(void) {
     const char *p = getprogname();
@@ -124,59 +123,70 @@ static int is_log_proc(void) {
             strcmp(p, "backboardd") == 0);
 }
 
-static void h120_log(const char *fmt, ...) {
-    if (!is_log_proc()) return;
-    FILE *fp = fopen("/var/mobile/Documents/h120_debug.log", "a");
-    if (!fp) fp = fopen("/tmp/h120_debug.log", "a");
+static void write_log_file(const char *path, const char *fmt, va_list ap) {
+    FILE *fp = fopen(path, "a");
     if (!fp) return;
-    va_list ap;
-    va_start(ap, fmt);
-    vfprintf(fp, fmt, ap);
-    va_end(ap);
+    va_list copy;
+    va_copy(copy, ap);
+    vfprintf(fp, fmt, copy);
+    va_end(copy);
     fflush(fp);
     fclose(fp);
 }
 
+static void h120_log(const char *fmt, ...) {
+    if (!is_log_proc()) return;
+    const char *proc = getprogname();
+    char per_proc[128];
+    snprintf(per_proc, sizeof(per_proc), "/tmp/h120_%s.log", proc ? proc : "unknown");
+
+    va_list ap;
+    va_start(ap, fmt);
+    write_log_file(per_proc, fmt, ap);
+    write_log_file("/var/mobile/Documents/h120_debug.log", fmt, ap);
+    va_end(ap);
+}
+
+static void (*orig_holdcpu_19552c)(uint32_t code) = NULL;
 static void hook_holdcpu_19552c(uint32_t code) {
-    // 第1步：0x19552c 直接 return，阻止写 102 / 清 0x40f055
     static int logged = 0;
     if (!logged) {
         logged = 1;
         h120_log("[holdcpu] 0x19552c hit code=%u -> return\n", code);
     }
+    (void)orig_holdcpu_19552c;
     return;
 }
 
+static uint8_t (*orig_holdcpu_178688)(uint32_t arg) = NULL;
 static uint8_t hook_holdcpu_178688(uint32_t arg) {
-    // 第3步：确认 0x178688 命中，并保持原来的返回 1
     static int logged = 0;
     if (!logged) {
         logged = 1;
-        h120_log("[holdcpu] 0x178688 hit arg=%u -> return 1\n", arg);
+        h120_log("[holdcpu] 0x178688 hit arg=%u orig=%p -> return 1\n", arg, (void *)orig_holdcpu_178688);
     }
     return 1;
 }
 
+static uint8_t (*orig_holdcpu_179c70)(uint32_t arg) = NULL;
 static uint8_t hook_holdcpu_179c70(uint32_t arg) {
-    // 第3步：确认 0x179c70 命中，并保持原来的返回 1
     static int logged = 0;
     if (!logged) {
         logged = 1;
-        h120_log("[holdcpu] 0x179c70 hit arg=%u -> return 1\n", arg);
+        h120_log("[holdcpu] 0x179c70 hit arg=%u orig=%p -> return 1\n", arg, (void *)orig_holdcpu_179c70);
     }
     return 1;
 }
 
-static uintptr_t (*orig_holdcpu_39550)(void *st32, uint8_t isChinese);
-
+static uintptr_t (*orig_holdcpu_39550)(void *st32, uint8_t isChinese) = NULL;
 static uintptr_t hook_holdcpu_39550(void *st32, uint8_t isChinese) {
     if (st32) {
         int *f12 = (int *)((uint8_t *)st32 + 12);
-        int f20  = *(int *)((uint8_t *)st32 + 20);
-        int f24  = *(int *)((uint8_t *)st32 + 24);
+        int f20 = *(int *)((uint8_t *)st32 + 20);
+        int f24 = *(int *)((uint8_t *)st32 + 24);
 
-        h120_log("[holdcpu] 0x39550 hit: +12=%d +20=%d +24=%d isCN=%u\n",
-                 *f12, f20, f24, isChinese);
+        h120_log("[holdcpu] 0x39550 hit: +12=%d +20=%d +24=%d isCN=%u orig=%p\n",
+                 *f12, f20, f24, isChinese, (void *)orig_holdcpu_39550);
 
         if (*f12 < 7) {
             *f12 = 7;
@@ -256,35 +266,34 @@ static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) 
         g_h120_patched = 1;
         size_t total = sizeof(k_h120_3312_gates) / sizeof(k_h120_3312_gates[0]);
         size_t ok = apply_gates(slide, k_h120_3312_gates, total);
-        h120_log("[patch-120hz] v1.2.4 proc=%s patched=%zu/%zu\n",
+        h120_log("[patch-120hz] v1.2.5 proc=%s patched=%zu/%zu\n",
                  getprogname() ? getprogname() : "?", ok, total);
     } else if (!g_hcpu_patched && strstr(info.dli_fname, "0HelloCPU.dylib")) {
         g_hcpu_patched = 1;
         size_t total = sizeof(k_hcpu_gates) / sizeof(k_hcpu_gates[0]);
         size_t ok = apply_gates(slide, k_hcpu_gates, total);
-        h120_log("[patch-cpu] v1.2.4 proc=%s patched=%zu/%zu\n",
+        h120_log("[patch-cpu] v1.2.5 proc=%s patched=%zu/%zu\n",
                  getprogname() ? getprogname() : "?", ok, total);
-        os_log(OS_LOG_DEFAULT, "[00H120Bypass] patch-cpu v1.2.4 proc=%{public}s patched=%zu/%zu",
+        os_log(OS_LOG_DEFAULT, "[00H120Bypass] patch-cpu v1.2.5 proc=%{public}s patched=%zu/%zu",
                getprogname() ? getprogname() : "?", ok, total);
     } else if (!g_holdcpu_patched && strstr(info.dli_fname, "holdcpu.bundle/holdcpu")) {
         g_holdcpu_patched = 1;
         size_t total = sizeof(k_holdcpu_gates) / sizeof(k_holdcpu_gates[0]);
         size_t ok = apply_gates(slide, k_holdcpu_gates, total);
-        if (ok == total) {
-           // 第1步
-        MSHookFunction((void *)(slide + 0x19552c), (void *)hook_holdcpu_19552c, NULL);
 
-        // 第2步
+        MSHookFunction((void *)(slide + 0x19552c), (void *)hook_holdcpu_19552c, (void **)&orig_holdcpu_19552c);
         MSHookFunction((void *)(slide + 0x39550), (void *)hook_holdcpu_39550, (void **)&orig_holdcpu_39550);
-
-        // 第3步：0x178688 / 0x179c70 换成带单次日志的版本
-        MSHookFunction((void *)(slide + 0x178688), (void *)hook_holdcpu_178688, NULL);
+        MSHookFunction((void *)(slide + 0x178688), (void *)hook_holdcpu_178688, (void **)&orig_holdcpu_178688);
         MSHookFunction((void *)(slide + 0x177150), (void *)hook_holdcpu_ret1_u8, NULL);
         MSHookFunction((void *)(slide + 0x177bf0), (void *)hook_holdcpu_ret0_i32, NULL);
-        MSHookFunction((void *)(slide + 0x179c70), (void *)hook_holdcpu_179c70, NULL); 
-        }
-        h120_log("[patch-holdcpu] v1.2.4 proc=%s patched=%zu/%zu\n",
-                 getprogname() ? getprogname() : "?", ok, total);
+        MSHookFunction((void *)(slide + 0x179c70), (void *)hook_holdcpu_179c70, (void **)&orig_holdcpu_179c70);
+
+        h120_log("[patch-holdcpu] v1.2.5 proc=%s patched=%zu/%zu orig=(%p,%p,%p,%p)\n",
+                 getprogname() ? getprogname() : "?", ok, total,
+                 (void *)orig_holdcpu_19552c,
+                 (void *)orig_holdcpu_39550,
+                 (void *)orig_holdcpu_178688,
+                 (void *)orig_holdcpu_179c70);
     }
 }
 

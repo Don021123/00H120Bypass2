@@ -137,6 +137,55 @@ static void h120_log(const char *fmt, ...) {
     fclose(fp);
 }
 
+static void hook_holdcpu_19552c(uint32_t code) {
+    // 第1步：0x19552c 直接 return，阻止写 102 / 清 0x40f055
+    static int logged = 0;
+    if (!logged) {
+        logged = 1;
+        h120_log("[holdcpu] 0x19552c hit code=%u -> return\n", code);
+    }
+    return;
+}
+
+static uint8_t hook_holdcpu_178688(uint32_t arg) {
+    // 第3步：确认 0x178688 命中，并保持原来的返回 1
+    static int logged = 0;
+    if (!logged) {
+        logged = 1;
+        h120_log("[holdcpu] 0x178688 hit arg=%u -> return 1\n", arg);
+    }
+    return 1;
+}
+
+static uint8_t hook_holdcpu_179c70(uint32_t arg) {
+    // 第3步：确认 0x179c70 命中，并保持原来的返回 1
+    static int logged = 0;
+    if (!logged) {
+        logged = 1;
+        h120_log("[holdcpu] 0x179c70 hit arg=%u -> return 1\n", arg);
+    }
+    return 1;
+}
+
+static id (*orig_holdcpu_39550)(void *st32, uint8_t isChinese);
+
+static id hook_holdcpu_39550(void *st32, uint8_t isChinese) {
+    // 第2步：入口修正 struct32 + 12
+    if (st32) {
+        int *f12 = (int *)((uint8_t *)st32 + 12);
+        int f20 = *(int *)((uint8_t *)st32 + 20);
+        int f24 = *(int *)((uint8_t *)st32 + 24);
+
+        h120_log("[holdcpu] 0x39550 hit: +12=%d +20=%d +24=%d isCN=%u\n",
+                 *f12, f20, f24, isChinese);
+
+        if (*f12 < 7) {
+            *f12 = 7;
+        }
+    }
+    return orig_holdcpu_39550 ? orig_holdcpu_39550(st32, isChinese) : NULL;
+}
+
 static uintptr_t strip_code_ptr(uintptr_t ptr) {
 #if defined(__arm64e__) && __has_include(<ptrauth.h>)
     return (uintptr_t)ptrauth_strip((void *)ptr, ptrauth_key_function_pointer);
@@ -223,55 +272,7 @@ static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) 
         size_t total = sizeof(k_holdcpu_gates) / sizeof(k_holdcpu_gates[0]);
         size_t ok = apply_gates(slide, k_holdcpu_gates, total);
         if (ok == total) {
-            static void hook_holdcpu_19552c(uint32_t code) {
-    // 第1步：0x19552c 直接 return，阻止写 102 / 清 0x40f055
-    static int logged = 0;
-    if (!logged) {
-        logged = 1;
-        h120_log("[holdcpu] 0x19552c hit code=%u -> return\n", code);
-    }
-    return;
-}
-
-static uint8_t hook_holdcpu_178688(uint32_t arg) {
-    // 第3步：确认 0x178688 命中，并保持原来的返回 1
-    static int logged = 0;
-    if (!logged) {
-        logged = 1;
-        h120_log("[holdcpu] 0x178688 hit arg=%u -> return 1\n", arg);
-    }
-    return 1;
-}
-
-static uint8_t hook_holdcpu_179c70(uint32_t arg) {
-    // 第3步：确认 0x179c70 命中，并保持原来的返回 1
-    static int logged = 0;
-    if (!logged) {
-        logged = 1;
-        h120_log("[holdcpu] 0x179c70 hit arg=%u -> return 1\n", arg);
-    }
-    return 1;
-}
-
-static id (*orig_holdcpu_39550)(void *st32, uint8_t isChinese);
-
-static id hook_holdcpu_39550(void *st32, uint8_t isChinese) {
-    // 第2步：入口修正 struct32 + 12
-    if (st32) {
-        int *f12 = (int *)((uint8_t *)st32 + 12);
-        int f20 = *(int *)((uint8_t *)st32 + 20);
-        int f24 = *(int *)((uint8_t *)st32 + 24);
-
-        h120_log("[holdcpu] 0x39550 hit: +12=%d +20=%d +24=%d isCN=%u\n",
-                 *f12, f20, f24, isChinese);
-
-        if (*f12 < 7) {
-            *f12 = 7;
-        }
-    }
-    return orig_holdcpu_39550 ? orig_holdcpu_39550(st32, isChinese) : NULL;
-}
-            // 第1步
+           // 第1步
         MSHookFunction((void *)(slide + 0x19552c), (void *)hook_holdcpu_19552c, NULL);
 
         // 第2步
@@ -281,7 +282,7 @@ static id hook_holdcpu_39550(void *st32, uint8_t isChinese) {
         MSHookFunction((void *)(slide + 0x178688), (void *)hook_holdcpu_178688, NULL);
         MSHookFunction((void *)(slide + 0x177150), (void *)hook_holdcpu_ret1_u8, NULL);
         MSHookFunction((void *)(slide + 0x177bf0), (void *)hook_holdcpu_ret0_i32, NULL);
-        MSHookFunction((void *)(slide + 0x179c70), (void *)hook_holdcpu_179c70, NULL);
+        MSHookFunction((void *)(slide + 0x179c70), (void *)hook_holdcpu_179c70, NULL); 
         }
         h120_log("[patch-holdcpu] v1.2.4 proc=%s patched=%zu/%zu\n",
                  getprogname() ? getprogname() : "?", ok, total);

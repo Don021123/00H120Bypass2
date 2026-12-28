@@ -24,7 +24,7 @@ jobs:
 
       - name: Verify new-ABI arm64e (0x80000002)
         run: |
-          DYLIB_PATH=$(find .theos/_ -name '00H120Bypass.dylib' | head -n 1)
+          DYLIB_PATH=$(find .theos/_ -name '*00H120Bypass.dylib' | head -n 1)
           python3 - "$DYLIB_PATH" << 'PYEOF'
           import struct, sys
           d = open(sys.argv[1], 'rb').read()

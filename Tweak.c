@@ -181,16 +181,12 @@ static uint8_t hook_holdcpu_179c70(uint32_t arg) {
 static uintptr_t (*orig_holdcpu_39550)(void *st32, uint8_t isChinese) = NULL;
 static uintptr_t hook_holdcpu_39550(void *st32, uint8_t isChinese) {
     if (st32) {
-        int *f12 = (int *)((uint8_t *)st32 + 12);
+        int f12 = *(int *)((uint8_t *)st32 + 12);
         int f20 = *(int *)((uint8_t *)st32 + 20);
         int f24 = *(int *)((uint8_t *)st32 + 24);
 
         h120_log("[holdcpu] 0x39550 hit: +12=%d +20=%d +24=%d isCN=%u orig=%p\n",
-                 *f12, f20, f24, isChinese, (void *)orig_holdcpu_39550);
-
-        if (*f12 < 7) {
-            *f12 = 7;
-        }
+                 f12, f20, f24, isChinese, (void *)orig_holdcpu_39550);
     }
     return orig_holdcpu_39550 ? orig_holdcpu_39550(st32, isChinese) : 0;
 }

@@ -262,15 +262,15 @@ static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) 
         g_h120_patched = 1;
         size_t total = sizeof(k_h120_3312_gates) / sizeof(k_h120_3312_gates[0]);
         size_t ok = apply_gates(slide, k_h120_3312_gates, total);
-        h120_log("[patch-120hz] v1.2.5 proc=%s patched=%zu/%zu\n",
+        h120_log("[patch-120hz] v1.2.6 proc=%s patched=%zu/%zu\n",
                  getprogname() ? getprogname() : "?", ok, total);
     } else if (!g_hcpu_patched && strstr(info.dli_fname, "0HelloCPU.dylib")) {
         g_hcpu_patched = 1;
         size_t total = sizeof(k_hcpu_gates) / sizeof(k_hcpu_gates[0]);
         size_t ok = apply_gates(slide, k_hcpu_gates, total);
-        h120_log("[patch-cpu] v1.2.5 proc=%s patched=%zu/%zu\n",
+        h120_log("[patch-cpu] v1.2.6 proc=%s patched=%zu/%zu\n",
                  getprogname() ? getprogname() : "?", ok, total);
-        os_log(OS_LOG_DEFAULT, "[00H120Bypass] patch-cpu v1.2.5 proc=%{public}s patched=%zu/%zu",
+        os_log(OS_LOG_DEFAULT, "[00H120Bypass] patch-cpu v1.2.6 proc=%{public}s patched=%zu/%zu",
                getprogname() ? getprogname() : "?", ok, total);
     } else if (!g_holdcpu_patched && strstr(info.dli_fname, "holdcpu.bundle/holdcpu")) {
         g_holdcpu_patched = 1;
@@ -284,7 +284,7 @@ static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) 
         MSHookFunction((void *)(slide + 0x177bf0), (void *)hook_holdcpu_ret0_i32, NULL);
         MSHookFunction((void *)(slide + 0x179c70), (void *)hook_holdcpu_179c70, (void **)&orig_holdcpu_179c70);
 
-        h120_log("[patch-holdcpu] v1.2.5 proc=%s patched=%zu/%zu orig=(%p,%p,%p,%p)\n",
+        h120_log("[patch-holdcpu] v1.2.6 proc=%s patched=%zu/%zu orig=(%p,%p,%p,%p)\n",
                  getprogname() ? getprogname() : "?", ok, total,
                  (void *)orig_holdcpu_19552c,
                  (void *)orig_holdcpu_39550,
